@@ -1,0 +1,510 @@
+import React, { useState, useEffect } from 'react';
+
+// --- 遊戲資料 (根據第十三次範圍更新) ---
+const VOCAB_WORDS = [
+  { text: '詳細', img: '📋' },
+  { text: '介紹', img: '🤝' },
+  { text: '停留', img: '📍' },
+  { text: '它們', img: '📦' },
+  { text: '連忙', img: '🏃' },
+  { text: '蹦蹦跳跳', img: '🐰', soundFix: '崩崩跳跳' }, // 修正廣東話 TTS 讀音
+  { text: '傳', img: '📨' },
+  { text: '遊戲', img: '🎮' },
+  { text: '敲', img: '✊' },
+  { text: '歡迎', img: '👋' }
+];
+
+// 乙部：聽辨選詞
+const CHOOSE_QUESTIONS = [
+  { sentence: '我今天很', options: ['開心', '開燈'], answer: '開心', suffix: '。' },
+  { sentence: '妹妹在', options: ['昌歌', '唱歌'], answer: '唱歌', suffix: '。' },
+  { sentence: '媽媽買了新鮮的', options: ['水果', '水菓'], answer: '水果', suffix: '。' },
+  { sentence: '這隻小狗很', options: ['可愛', '可受'], answer: '可愛', suffix: '。' },
+  { sentence: '導遊姐姐在', options: ['詳細', '祥細'], answer: '詳細', suffix: '解說。' },
+  { sentence: '老師為我們', options: ['介紹', '个紹'], answer: '介紹', suffix: '。' },
+  { sentence: '我在公園裏', options: ['停留', '庭留'], answer: '停留', suffix: '。' },
+  { sentence: '這些玩具真好，我喜歡', options: ['它們', '牠們'], answer: '它們', suffix: '。' },
+  { sentence: '我聽見敲門聲，', options: ['連忙', '蓮忙'], answer: '連忙', suffix: '跑去開門。' },
+  { sentence: '大家熱烈', options: ['歡迎', '歡近'], answer: '歡迎', suffix: '。' },
+];
+
+const RECITE_TEXT_PARTS = [
+  { text: '植物園裏種滿了各種花草和', isBlank: false },
+  { text: '樹木', isBlank: true },
+  { text: '，有的', isBlank: false },
+  { text: '是本地培育的', isBlank: false },
+  { text: '優良品種', isBlank: true },
+  { text: '，有的是從', isBlank: false },
+  { text: '外國', isBlank: true },
+  { text: '引進的', isBlank: false },
+  { text: '珍貴品種', isBlank: true },
+  { text: '。', isBlank: false },
+];
+
+const RECITE_OPTIONS = ['樹木', '優良品種', '外國', '珍貴品種', '本地', '培育', '花草', '植物'];
+
+const REORDER_QUESTIONS = [
+  { chunks: ['植物園裏', '種滿了', '各種', '花草和樹木。'], answer: '植物園裏種滿了各種花草和樹木。' },
+  { chunks: ['有的是', '本地培育的', '優良品種。'], answer: '有的是本地培育的優良品種。' },
+  { chunks: ['有的是從', '外國引進的', '珍貴品種。'], answer: '有的是從外國引進的珍貴品種。' }
+];
+
+const BONUS_QUESTIONS = [
+  { hint: '形容詞', options: ['遊戲', '精彩', '表演'], answer: '精彩' },
+  { hint: '形容詞', options: ['優良', '植物', '培育'], answer: '優良' },
+  { hint: '形容詞', options: ['介紹', '珍貴', '品種'], answer: '珍貴' },
+  { hint: '形容詞', options: ['熱烈', '歡迎', '客人'], answer: '熱烈' }
+];
+
+// --- 語音功能 (加入讀音修正邏輯) ---
+const speak = (text) => {
+  if ('speechSynthesis' in window) {
+    window.speechSynthesis.cancel();
+    
+    // 讀音修正字典：解決部分瀏覽器廣東話 TTS 缺陷
+    let correctedText = text;
+    if (text === '蹦蹦跳跳') correctedText = '崩崩跳跳';
+    
+    const utterance = new SpeechSynthesisUtterance(correctedText);
+    utterance.lang = 'zh-HK';
+    utterance.rate = 0.8;
+    window.speechSynthesis.speak(utterance);
+  }
+};
+
+export default function App() {
+  const [currentMode, setCurrentMode] = useState('menu'); 
+
+  const renderMode = () => {
+    switch (currentMode) {
+      case 'vocab': return <VocabMenu onBack={() => setCurrentMode('menu')} onSelect={setCurrentMode} />;
+      case 'vocab-read': return <VocabRead onBack={() => setCurrentMode('vocab')} />;
+      case 'vocab-game': return <VocabGame onBack={() => setCurrentMode('vocab')} />;
+      case 'choose': return <ChooseGame onBack={() => setCurrentMode('menu')} />;
+      case 'recite': return <ReciteMenu onBack={() => setCurrentMode('menu')} onSelect={setCurrentMode} />;
+      case 'recite-read': return <ReciteRead onBack={() => setCurrentMode('recite')} />;
+      case 'recite-reorder': return <ReciteReorder onBack={() => setCurrentMode('recite')} />;
+      case 'recite-fill': return <ReciteFill onBack={() => setCurrentMode('recite')} />;
+      case 'bonus': return <BonusGame onBack={() => setCurrentMode('menu')} />;
+      default: return <MainMenu onSelectMode={setCurrentMode} />;
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex justify-center font-sans antialiased">
+      <div className="w-full max-w-2xl bg-white shadow-xl flex flex-col overflow-hidden">
+        <div className="bg-blue-600 p-6 text-center">
+          <h1 className="text-3xl text-white tracking-widest font-normal">中文默書溫習</h1>
+          <p className="text-blue-100 mt-2 text-lg font-normal opacity-90">第十三次默書訓練</p>
+        </div>
+        
+        <div className="p-4 md:p-8 flex-grow overflow-y-auto">
+          {renderMode()}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// --- 主選單 ---
+function MainMenu({ onSelectMode }) {
+  const modes = [
+    { id: 'vocab', title: '甲. 詞語', icon: '🧩', color: 'bg-blue-500' },
+    { id: 'choose', title: '乙. 選詞', icon: '🎧', color: 'bg-emerald-500' },
+    { id: 'recite', title: '丙. 背默', icon: '📖', color: 'bg-indigo-500' },
+    { id: 'bonus', title: '丁. 辨識', icon: '✨', color: 'bg-rose-500' },
+  ];
+
+  return (
+    <div className="grid grid-cols-2 gap-4">
+      {modes.map((mode) => (
+        <button
+          key={mode.id}
+          onClick={() => onSelectMode(mode.id)}
+          className={`${mode.color} text-white p-8 rounded-3xl shadow-lg flex flex-col items-center justify-center space-y-3 transform active:scale-95 transition-all`}
+        >
+          <span className="text-6xl">{mode.icon}</span>
+          <span className="text-2xl font-normal">{mode.title}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// --- 甲部選單 ---
+function VocabMenu({ onBack, onSelect }) {
+  return (
+    <div className="space-y-4">
+      <TopBar title="甲. 詞語溫習" onBack={onBack} />
+      <div className="grid grid-cols-1 gap-4 mt-4">
+        <button onClick={() => onSelect('vocab-read')} className="bg-white border-4 border-blue-100 p-8 rounded-3xl flex items-center shadow-sm active:bg-blue-50 transition-colors">
+          <span className="text-5xl mr-6">📢</span>
+          <div className="text-left">
+            <h2 className="text-3xl font-normal text-blue-900">1. 點擊朗讀</h2>
+            <p className="text-xl text-blue-600 mt-1">認讀新詞語</p>
+          </div>
+        </button>
+        <button onClick={() => onSelect('vocab-game')} className="bg-white border-4 border-blue-100 p-8 rounded-3xl flex items-center shadow-sm active:bg-blue-50 transition-colors">
+          <span className="text-5xl mr-6">🧩</span>
+          <div className="text-left">
+            <h2 className="text-3xl font-normal text-blue-900">2. 拼字遊戲</h2>
+            <p className="text-xl text-blue-600 mt-1">聽音挑戰</p>
+          </div>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// --- 甲(一). 詞語朗讀 (兩項一欄，配圖縮小，文字放大) ---
+function VocabRead({ onBack }) {
+  return (
+    <div className="flex flex-col space-y-6">
+      <TopBar title="(一) 點擊朗讀" onBack={onBack} />
+      <div className="grid grid-cols-2 gap-4">
+        {VOCAB_WORDS.map((item, index) => (
+          <button
+            key={index}
+            onClick={() => speak(item.text)}
+            className="bg-white border-2 border-slate-100 p-6 py-10 rounded-3xl flex flex-col items-center justify-center gap-4 shadow-sm hover:border-blue-400 active:scale-[0.98] transition-all"
+          >
+            <span className="text-4xl bg-blue-50 w-16 h-16 flex items-center justify-center rounded-full">
+              {item.img}
+            </span>
+            <span className="text-6xl font-normal text-gray-800 tracking-wider">
+              {item.text}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// --- 甲(二). 詞語拼字遊戲 ---
+function VocabGame({ onBack }) {
+  const [words, setWords] = useState([...VOCAB_WORDS].sort(() => 0.5 - Math.random()));
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [selectedChars, setSelectedChars] = useState([]);
+  const [options, setOptions] = useState([]);
+  const [isCorrect, setIsCorrect] = useState(null);
+
+  const currentWord = words[currentIndex].text;
+
+  useEffect(() => {
+    if (currentWord) {
+      const targetChars = currentWord.split('');
+      let extraChars = ['的', '是', '在', '不', '我', '有', '人', '大', '小', '這', '個'];
+      extraChars = extraChars.sort(() => 0.5 - Math.random()).slice(0, 6 - targetChars.length);
+      const allOptions = [...targetChars, ...extraChars].map((char, index) => ({ id: index, char }));
+      setOptions(allOptions.sort(() => 0.5 - Math.random()));
+      setSelectedChars(Array(targetChars.length).fill(null));
+      setIsCorrect(null);
+      setTimeout(() => speak(currentWord), 500);
+    }
+  }, [currentIndex, currentWord]);
+
+  const handleSelect = (opt) => {
+    if (isCorrect === true) return; 
+    const emptyIdx = selectedChars.indexOf(null);
+    if (emptyIdx !== -1) {
+      const newSelected = [...selectedChars];
+      newSelected[emptyIdx] = opt;
+      setSelectedChars(newSelected);
+      if (emptyIdx === selectedChars.length - 1) {
+        if (newSelected.map(o => o.char).join('') === currentWord) {
+          setIsCorrect(true);
+          speak('答對了');
+          setTimeout(() => {
+            if (currentIndex < words.length - 1) setCurrentIndex(currentIndex + 1);
+            else { alert('詞語拼寫完成！🎉'); onBack(); }
+          }, 1200);
+        } else {
+          setIsCorrect(false);
+          speak('再試一次');
+        }
+      }
+    }
+  };
+
+  return (
+    <div className="flex flex-col items-center space-y-8">
+      <TopBar title="(二) 拼字挑戰" onBack={onBack} progress={`${currentIndex + 1}/${words.length}`} />
+      
+      <div className="text-center space-y-2">
+        <button onClick={() => speak(currentWord)} className="w-24 h-24 bg-blue-600 text-white rounded-full flex items-center justify-center text-5xl shadow-lg active:scale-90 transition-transform mx-auto">🔊</button>
+        <p className="text-xl text-slate-400">請聽發音並拼出詞語</p>
+      </div>
+
+      <div className="flex space-x-4">
+        {selectedChars.map((item, i) => (
+          <div key={i} onClick={() => !isCorrect && setSelectedChars(s => {const n=[...s]; n[i]=null; return n;})} 
+            className={`w-24 h-28 border-4 rounded-3xl flex items-center justify-center text-7xl font-normal transition-all
+              ${item ? 'bg-white border-blue-500 text-blue-600 shadow-md' : 'bg-slate-50 border-dashed border-slate-200'}
+              ${isCorrect === true ? 'bg-emerald-50 border-emerald-500 text-emerald-600' : ''}
+              ${isCorrect === false ? 'bg-rose-50 border-rose-500 text-rose-600' : ''}`}
+          >
+            {item ? item.char : ''}
+          </div>
+        ))}
+      </div>
+
+      <div className="w-full bg-slate-50 p-8 rounded-[40px] border-2 border-slate-100">
+        <div className="flex flex-wrap justify-center gap-4">
+          {options.map((opt) => {
+            const isUsed = selectedChars.find(s => s && s.id === opt.id);
+            return (
+              <button key={opt.id} onClick={() => handleSelect(opt)} disabled={isUsed}
+                className={`w-20 h-20 rounded-2xl text-5xl font-normal transition-all
+                  ${isUsed ? 'bg-slate-200 text-slate-300' : 'bg-white text-slate-800 shadow-sm border border-slate-200 active:bg-blue-100 hover:border-blue-400'}`}
+              >
+                {opt.char}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// --- 乙部 選詞 ---
+function ChooseGame({ onBack }) {
+  const [questions] = useState([...CHOOSE_QUESTIONS].sort(() => 0.5 - Math.random()));
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const q = questions[currentIndex];
+
+  useEffect(() => { if (q) setTimeout(() => speak(q.answer), 500); }, [currentIndex, q]);
+
+  const handleAnswer = (selected) => {
+    if (selected === q.answer) {
+      speak('答對了');
+      if (currentIndex < questions.length - 1) setCurrentIndex(currentIndex + 1);
+      else { alert('完成選詞練習！'); onBack(); }
+    } else {
+      speak('不對，再聽一次');
+    }
+  };
+
+  return (
+    <div className="flex flex-col items-center space-y-8">
+      <TopBar title="乙. 聽辨選詞" onBack={onBack} progress={`${currentIndex + 1}/${questions.length}`} />
+      <div className="text-center">
+        <button onClick={() => speak(q.answer)} className="w-20 h-20 bg-emerald-500 text-white rounded-full flex items-center justify-center text-4xl shadow-md mx-auto mb-2">🔊</button>
+        <p className="text-lg text-slate-400">請聽發音選出詞語</p>
+      </div>
+      
+      <p className="text-5xl font-normal text-center leading-relaxed text-slate-800 px-4">
+        {q.sentence} 
+        <span className="inline-block w-24 border-b-4 border-emerald-300 mx-2 text-emerald-500">？</span>
+        {q.suffix || ''}
+      </p>
+
+      <div className="grid grid-cols-1 w-full gap-4">
+        {q.options.map((opt, i) => (
+          <button key={i} onClick={() => handleAnswer(opt)} className="py-8 bg-white border-2 border-slate-100 rounded-[32px] text-5xl font-normal text-slate-700 shadow-sm active:bg-emerald-50 active:border-emerald-400">
+            {opt}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// --- 丙部 背默選單 ---
+function ReciteMenu({ onBack, onSelect }) {
+  return (
+    <div className="space-y-4">
+      <TopBar title="丙. 段落背默" onBack={onBack} />
+      <div className="grid grid-cols-1 gap-4 mt-4">
+        {['read', 'reorder', 'fill'].map((type, idx) => (
+          <button key={type} onClick={() => onSelect(`recite-${type}`)} className="bg-slate-800 text-white p-8 rounded-3xl flex items-center active:scale-95 transition-all shadow-lg">
+            <span className="text-5xl mr-6">{['📢', '🔗', '✍️'][idx]}</span>
+            <span className="text-3xl font-normal">{['1. 課文朗讀', '2. 重組句子', '3. 段落填充'][idx]}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// --- 丙(一). 課文朗讀 ---
+function ReciteRead({ onBack }) {
+  const text = "植物園裏種滿了各種花草和樹木，有的是本地培育的優良品種，有的是從外國引進的珍貴品種。";
+  return (
+    <div className="space-y-8">
+      <TopBar title="(一) 課文朗讀" onBack={onBack} />
+      <button onClick={() => speak(text)} className="w-full p-8 bg-indigo-50 border-2 border-indigo-100 text-indigo-700 rounded-3xl text-3xl font-normal shadow-sm active:bg-indigo-500 active:text-white transition-all">
+        🔊 點擊播放全段朗讀
+      </button>
+      <div className="text-5xl font-normal leading-relaxed text-slate-800 tracking-wide p-8 bg-white border-2 border-slate-50 rounded-3xl shadow-inner">
+        {text}
+      </div>
+    </div>
+  );
+}
+
+// --- 丙(二). 重組句子 ---
+function ReciteReorder({ onBack }) {
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [userSelection, setUserSelection] = useState([]);
+  const [shuffledOptions, setShuffledOptions] = useState([]);
+  
+  const currentQ = REORDER_QUESTIONS[currentIndex];
+
+  useEffect(() => {
+    if (currentQ) {
+      setShuffledOptions([...currentQ.chunks].sort(() => Math.random() - 0.5));
+      setUserSelection([]);
+    }
+  }, [currentIndex, currentQ]);
+
+  const handleCheck = () => {
+    if (userSelection.map(s => s.chunk).join('') === currentQ.answer) {
+      speak("答對了");
+      if (currentIndex < REORDER_QUESTIONS.length - 1) setTimeout(() => setCurrentIndex(currentIndex + 1), 1200);
+      else { alert("句子重組全對！"); onBack(); }
+    } else {
+      speak("順序不對");
+    }
+  };
+
+  return (
+    <div className="flex flex-col space-y-8">
+      <TopBar title="(二) 重組句子" onBack={onBack} progress={`${currentIndex + 1}/${REORDER_QUESTIONS.length}`} />
+      
+      <div className="min-h-[160px] p-6 bg-slate-50 border-4 border-dashed border-slate-200 rounded-3xl flex flex-wrap gap-3 content-start">
+        {userSelection.map((item, i) => (
+          <button key={i} onClick={() => {
+            setUserSelection(userSelection.filter(s => s !== item));
+            setShuffledOptions([...shuffledOptions, item.chunk]);
+          }} className="bg-white border-2 border-blue-500 text-blue-600 px-5 py-3 rounded-2xl text-4xl font-normal shadow-sm">
+            {item.chunk}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap gap-4 justify-center">
+        {shuffledOptions.map((chunk, i) => (
+          <button key={i} onClick={() => {
+            setUserSelection([...userSelection, { chunk }]);
+            setShuffledOptions(shuffledOptions.filter(c => c !== chunk));
+          }} className="bg-blue-600 text-white px-6 py-4 rounded-2xl text-4xl font-normal shadow-md">
+            {chunk}
+          </button>
+        ))}
+      </div>
+
+      <button onClick={handleCheck} disabled={shuffledOptions.length > 0} className={`w-full py-6 rounded-3xl text-3xl font-normal ${shuffledOptions.length === 0 ? 'bg-emerald-500 text-white shadow-xl' : 'bg-slate-100 text-slate-300'}`}>
+        檢查答案
+      </button>
+    </div>
+  );
+}
+
+// --- 丙(三). 段落填充 ---
+function ReciteFill({ onBack }) {
+  const [blanks, setBlanks] = useState(RECITE_TEXT_PARTS.map(p => p.isBlank ? null : p.text));
+  const [activeIdx, setActiveIdx] = useState(RECITE_TEXT_PARTS.findIndex(p => p.isBlank));
+  const [isChecked, setIsChecked] = useState(false);
+
+  const handleSelect = (word) => {
+    if (isChecked) return;
+    const nextBlanks = [...blanks];
+    nextBlanks[activeIdx] = word;
+    setBlanks(nextBlanks);
+    const nextEmpty = nextBlanks.findIndex((b, i) => RECITE_TEXT_PARTS[i].isBlank && b === null);
+    setActiveIdx(nextEmpty);
+  };
+
+  return (
+    <div className="flex flex-col space-y-8">
+      <TopBar title="(三) 段落填充" onBack={onBack} />
+      <div className="text-4xl leading-[2] font-normal text-slate-700 p-8 bg-white rounded-3xl border-2 border-slate-50 shadow-inner">
+        {RECITE_TEXT_PARTS.map((p, i) => {
+          if (!p.isBlank) return <span key={i}>{p.text}</span>;
+          const isWrong = isChecked && blanks[i] !== p.text;
+          const isRight = isChecked && blanks[i] === p.text;
+          return (
+            <span key={i} onClick={() => !isChecked && setActiveIdx(i)} 
+              className={`inline-block min-w-[120px] border-b-4 mx-2 text-center cursor-pointer transition-colors
+                ${activeIdx === i && !isChecked ? 'text-blue-600 border-blue-600 animate-pulse' : 'border-slate-200'}
+                ${isWrong ? 'text-rose-600 border-rose-600 bg-rose-50 rounded-xl px-2' : ''}
+                ${isRight ? 'text-emerald-600 border-emerald-600' : ''}`}
+            >
+              {blanks[i] || '？'}
+            </span>
+          );
+        })}
+      </div>
+      {!isChecked ? (
+        <>
+          <div className="flex flex-wrap gap-3 justify-center">
+            {RECITE_OPTIONS.map((w, i) => (
+              <button key={i} onClick={() => handleSelect(w)} className="p-4 px-6 bg-blue-50 border-2 border-blue-100 rounded-2xl font-normal text-3xl text-blue-900 shadow-sm active:bg-blue-500 active:text-white transition-all">
+                {w}
+              </button>
+            ))}
+          </div>
+          <button onClick={() => {setIsChecked(true); speak(blanks.includes(null) ? "有空格沒填" : "檢查完成");}} disabled={blanks.includes(null)} className={`w-full py-6 rounded-3xl text-3xl font-normal shadow-lg ${blanks.includes(null) ? 'bg-slate-100 text-slate-300' : 'bg-blue-600 text-white'}`}>完成檢查</button>
+        </>
+      ) : (
+        <button onClick={() => {setIsChecked(false); setBlanks(RECITE_TEXT_PARTS.map(p => p.isBlank ? null : p.text)); setActiveIdx(RECITE_TEXT_PARTS.findIndex(p => p.isBlank));}} className="w-full py-6 bg-slate-800 text-white rounded-3xl text-3xl font-normal">重新練習</button>
+      )}
+    </div>
+  );
+}
+
+// --- 丁部 改錯/辨識 ---
+function BonusGame({ onBack }) {
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const q = BONUS_QUESTIONS[currentIndex];
+
+  const handleAnswer = (selected) => {
+    speak(selected);
+    if (selected === q.answer) {
+      setTimeout(() => {
+        speak('好聰明，這是形容詞');
+        if (currentIndex < BONUS_QUESTIONS.length - 1) setCurrentIndex(currentIndex + 1);
+        else { alert('完成形容詞辨識練習！'); onBack(); }
+      }, 800);
+    } else {
+      setTimeout(() => {
+        speak('這不是形容詞，再諗下');
+      }, 800);
+    }
+  };
+
+  return (
+    <div className="flex flex-col items-center space-y-10">
+      <TopBar title="丁. 趣味辨識" onBack={onBack} progress={`${currentIndex + 1}/${BONUS_QUESTIONS.length}`} />
+      <div className="text-center">
+        <p className="text-3xl text-slate-400 font-normal mb-8">請找出下圖中的「{q.hint}」：</p>
+        <div className="bg-rose-50 border-4 border-rose-100 p-10 rounded-[40px] shadow-sm mb-12">
+          <div className="text-7xl font-normal text-rose-600">？</div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 w-full gap-5">
+        {q.options.map((opt, i) => (
+          <button key={i} onClick={() => handleAnswer(opt)} className="py-10 bg-white border-2 border-slate-100 rounded-[40px] text-[60px] font-normal text-slate-800 shadow-sm active:border-rose-400 hover:text-rose-600 transition-all leading-none">
+            {opt}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// --- 共用頂部 ---
+function TopBar({ title, onBack, progress }) {
+  return (
+    <div className="w-full flex items-center justify-between border-b-2 border-slate-50 pb-4">
+      <button onClick={onBack} className="text-blue-600 font-normal text-2xl flex items-center">
+        <span className="mr-2">🔙</span> 返回
+      </button>
+      <h2 className="text-3xl font-normal text-slate-900">{title}</h2>
+      <span className="text-slate-400 font-mono text-xl">{progress || ''}</span>
+    </div>
+  );
+}
